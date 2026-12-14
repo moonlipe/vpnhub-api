@@ -1,0 +1,14 @@
+# Binaries & build outputs
+/vpnhub-api
+/vpnhub-api.exe
+*.test
+*.out
+
+# Local data & env
+/data/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.local
+openapi.yaml

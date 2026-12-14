@@ -1,0 +1,18 @@
+services:
+  vpnhub-api:
+    image: ghcr.io/moonlipe/vpnhub-api:latest
+    container_name: vpnhub-api
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    volumes:
+      - vpnhub_data:/data
+      # Rootless Podman socket on the host (adjust UID if needed):
+      - ${XDG_RUNTIME_DIR:-/run/user/1000}/podman/podman.sock:/run/podman/podman.sock:rw
+    security_opt:
+      - label=disable
+
+volumes:
+  vpnhub_data:
