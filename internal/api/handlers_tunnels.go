@@ -519,16 +519,21 @@ type tunnelBundle struct {
 }
 
 type batchImportItem struct {
-	exportedTunnel
-	Secrets secretsInput `json:"secrets,omitempty"`
+	ContainerName string         `json:"container_name"`
+	DisplayName   string         `json:"display_name,omitempty"`
+	LatencyTarget string         `json:"latency_target,omitempty"`
+	Spec          tunnels.Spec   `json:"spec"`
+	Needs         *exportedNeeds `json:"needs,omitempty"`
+	Secrets       secretsInput   `json:"secrets,omitempty"`
 }
 
 type batchImportInput struct {
 	OpAuthHeaders
 	Body struct {
-		Format  string            `json:"format"`
-		Version int               `json:"version"`
-		Tunnels []batchImportItem `json:"tunnels" minItems:"1"`
+		Format     string            `json:"format"`
+		Version    int               `json:"version"`
+		ExportedAt *time.Time        `json:"exported_at,omitempty"`
+		Tunnels    []batchImportItem `json:"tunnels" minItems:"1"`
 	}
 }
 

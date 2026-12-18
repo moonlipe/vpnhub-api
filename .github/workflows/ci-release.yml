@@ -58,9 +58,11 @@ jobs:
       - name: Install gitleaks
         run: |
           version=8.21.2
+          bin_dir="${RUNNER_TEMP:-/tmp}/gitleaks-bin"
+          mkdir -p "$bin_dir"
           curl -sSLf "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" \
-            | tar -xz gitleaks
-          sudo mv gitleaks /usr/local/bin/
+            | tar -xz -C "$bin_dir" gitleaks
+          echo "$bin_dir" >> "$GITHUB_PATH"
 
       - name: Gitleaks detect
         run: gitleaks detect --source . --redact --verbose
@@ -103,3 +105,36 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=api
           cache-to: type=gha,mode=max,scope=api
+
+  push-to-github:
+    name: Push to GitHub
+    needs: [test-and-openapi, secrets-scan]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.server_url != 'https://github.com'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Push ref to GitHub
+        env:
+          GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_REF: ${{ github.ref }}
+        run: |
+          if [ -z "$GH_PUSH_TOKEN" ]; then
+            echo "Erro: secret GH_PUSH_TOKEN nao configurado no Gitea." >&2
+            exit 1
+          fi
+          ASKPASS_SCRIPT="$(mktemp)"
+          trap 'rm -f "$ASKPASS_SCRIPT"' EXIT
+          printf '%s\n' '#!/bin/sh' 'case "$1" in *Username*) echo "x-access-token" ;; *Password*) echo "$GH_PUSH_TOKEN" ;; esac' > "$ASKPASS_SCRIPT"
+          chmod +x "$ASKPASS_SCRIPT"
+          export GIT_ASKPASS="$ASKPASS_SCRIPT"
+          export GIT_TERMINAL_PROMPT=0
+
+          if git show-ref --verify --quiet "$TARGET_REF"; then
+            git push "https://github.com/${GH_REPO}.git" "${TARGET_REF}:${TARGET_REF}"
+          else
+            git push "https://github.com/${GH_REPO}.git" "HEAD:${TARGET_REF}"
+          fi

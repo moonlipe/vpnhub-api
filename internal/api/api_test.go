@@ -368,3 +368,92 @@ func strconvI(id int64) string {
 	b, _ := json.Marshal(id)
 	return string(b)
 }
+
+func TestBatchImportAcceptsVpnhubTunnelsV1Schema(t *testing.T) {
+	yamlBytes, err := NewContractAPI().OpenAPIYAML()
+	if err != nil {
+		t.Fatalf("OpenAPIYAML: %v", err)
+	}
+	yamlStr := string(yamlBytes)
+	idx := strings.Index(yamlStr, "    BatchImportItem:\n")
+	if idx < 0 {
+		t.Fatal("missing BatchImportItem schema in OpenAPI")
+	}
+	section := yamlStr[idx:]
+	if end := strings.Index(section, "\n    BatchImportOutBody:"); end > 0 {
+		section = section[:end]
+	}
+	for _, field := range []string{"container_name:", "display_name:", "latency_target:", "spec:", "needs:", "secrets:"} {
+		if !strings.Contains(section, field) {
+			t.Fatalf("BatchImportItem schema missing %s:\n%s", field, section)
+		}
+	}
+
+	srv, st, authMgr, _ := newTestServer(t, nil)
+	ctx := context.Background()
+	_, pw, err := authMgr.EnsureBootstrapAdmin(ctx, "admin")
+	if err != nil {
+		t.Fatalf("EnsureBootstrapAdmin: %v", err)
+	}
+	u, _, _, err := authMgr.LoginAccount(ctx, "admin", pw, "127.0.0.1", "test")
+	if err != nil {
+		t.Fatalf("LoginAccount: %v", err)
+	}
+	ck, err := authMgr.CreateAPIKey(ctx, u.ID, "import", nil)
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	if err := st.CreateVPN(ctx, "vpn-existing", "forti"); err != nil {
+		t.Fatalf("CreateVPN: %v", err)
+	}
+
+	payload := map[string]any{
+		"format":      "vpnhub-tunnels",
+		"version":     1,
+		"exported_at": "2026-12-18T10:00:00Z",
+		"tunnels": []map[string]any{
+			{
+				"container_name": "vpn-existing",
+				"display_name":   "Existing VPN",
+				"latency_target": "10.0.0.1",
+				"spec": map[string]any{
+					"type":        "forti",
+					"forwards":    []any{},
+					"dns_servers": "",
+					"debug":       false,
+					"forti": map[string]any{
+						"gateway":      "vpn.example.com:443",
+						"username":     "alice",
+						"auth":         "saml",
+						"trusted_cert": "",
+						"realm":        "",
+						"set_dns":      true,
+						"extra_args":   "",
+					},
+				},
+				"needs": map[string]any{
+					"password":    true,
+					"private_key": false,
+					"psk_peers":   []string{},
+				},
+			},
+		},
+	}
+
+	rec := doJSON(t, srv, http.MethodPost, "/api/v1/tunnels/import", payload, map[string]string{
+		"X-API-Key":    ck.Key.KeyID,
+		"X-API-Secret": ck.Secret,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for vpnhub-tunnels v1 bundle, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Results []batchImportResult `json:"results"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(out.Results) != 1 || out.Results[0].Status != "skipped" {
+		t.Fatalf("expected 1 skipped result, got %+v", out.Results)
+	}
+}

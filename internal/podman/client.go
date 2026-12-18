@@ -34,8 +34,8 @@ func New(socket string) *Client {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", socket)
 		},
-		MaxIdleConns:    4,
-		IdleConnTimeout: 30 * time.Second,
+		// podman.service é ativado por socket e encerra após ocioso; evitar reúso de conexão Unix evita EOF.
+		DisableKeepAlives: true,
 	}
 	return &Client{http: &http.Client{Transport: tr}}
 }
