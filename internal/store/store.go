@@ -19,6 +19,7 @@ var (
 	ErrNotFound        = errors.New("not found")
 	ErrConflict        = errors.New("conflict")
 	ErrKeyLimitReached = errors.New("maximum of 3 active API keys per user reached")
+	ErrZone2Required   = errors.New("Zone 2 API key authentication required once an active key exists")
 )
 
 const MaxActiveAPIKeys = 3

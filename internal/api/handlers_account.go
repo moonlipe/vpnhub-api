@@ -275,8 +275,27 @@ func (s *Server) handleAccountListKeys(ctx context.Context, h *AccountAuthHeader
 	return out, nil
 }
 
-type createKeyInput struct {
+type AccountStepUpHeader struct {
 	AccountAuthHeader
+	APIKey    string `header:"X-API-Key" doc:"Operational API key ID (required to revoke keys or create additional keys once one exists)"`
+	APISecret string `header:"X-API-Secret" doc:"Operational API secret (required to revoke keys or create additional keys once one exists)"`
+}
+
+func (s *Server) resolveMatchingZone2(ctx context.Context, userID int64, keyID, secret string) (bool, error) {
+	kid := strings.TrimSpace(keyID)
+	sec := strings.TrimSpace(secret)
+	if kid == "" && sec == "" {
+		return false, nil
+	}
+	u, _, err := s.Auth.ResolveAPIKey(ctx, kid, sec)
+	if err != nil || u.ID != userID {
+		return false, huma.Error403Forbidden("valid Zone 2 API key belonging to this account is required")
+	}
+	return true, nil
+}
+
+type createKeyInput struct {
+	AccountStepUpHeader
 	Body struct {
 		Name      string     `json:"name" minLength:"1" maxLength:"64"`
 		ExpiresAt *time.Time `json:"expires_at,omitempty"`
@@ -297,11 +316,18 @@ func (s *Server) handleAccountCreateKey(ctx context.Context, in *createKeyInput)
 	if err != nil {
 		return nil, err
 	}
+	hasZone2, herr := s.resolveMatchingZone2(ctx, ac.User.ID, in.APIKey, in.APISecret)
+	if herr != nil {
+		return nil, herr
+	}
 	name := strings.TrimSpace(in.Body.Name)
 	if name == "" {
 		return nil, huma.Error400BadRequest("key name is required")
 	}
-	created, err := s.Auth.CreateAPIKey(ctx, ac.User.ID, name, in.Body.ExpiresAt)
+	created, err := s.Auth.CreateAPIKeyScoped(ctx, ac.User.ID, name, in.Body.ExpiresAt, hasZone2)
+	if errors.Is(err, store.ErrZone2Required) {
+		return nil, huma.Error403Forbidden("an active API key already exists; authenticate in Zone 2 inside the panel to create additional keys")
+	}
 	if errors.Is(err, store.ErrKeyLimitReached) {
 		return nil, huma.Error409Conflict("maximum of 3 active API keys per user reached")
 	}
@@ -321,7 +347,7 @@ func (s *Server) handleAccountCreateKey(ctx context.Context, in *createKeyInput)
 }
 
 type deleteKeyInput struct {
-	AccountAuthHeader
+	AccountStepUpHeader
 	ID int64 `path:"id"`
 }
 
@@ -329,6 +355,13 @@ func (s *Server) handleAccountDeleteKey(ctx context.Context, in *deleteKeyInput)
 	ac, err := s.resolveAccount(ctx, in.Authorization, false)
 	if err != nil {
 		return nil, err
+	}
+	hasZone2, herr := s.resolveMatchingZone2(ctx, ac.User.ID, in.APIKey, in.APISecret)
+	if herr != nil {
+		return nil, herr
+	}
+	if !hasZone2 {
+		return nil, huma.Error403Forbidden("Zone 2 API key authentication is required to revoke API keys")
 	}
 	err = s.Store.RevokeAPIKey(ctx, ac.User.ID, in.ID)
 	if errors.Is(err, store.ErrNotFound) {

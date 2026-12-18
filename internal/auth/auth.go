@@ -193,6 +193,11 @@ type CreatedAPIKey struct {
 
 // CreateAPIKey mints a new operational API key pair (enforcing the rigid 3-key limit).
 func (m *Manager) CreateAPIKey(ctx context.Context, userID int64, name string, expiresAt *time.Time) (*CreatedAPIKey, error) {
+	return m.CreateAPIKeyScoped(ctx, userID, name, expiresAt, true)
+}
+
+// CreateAPIKeyScoped mints a new operational API key pair, requiring Zone 2 once an active key exists.
+func (m *Manager) CreateAPIKeyScoped(ctx context.Context, userID int64, name string, expiresAt *time.Time, hasZone2 bool) (*CreatedAPIKey, error) {
 	keyHex, err := RandomHex(8)
 	if err != nil {
 		return nil, err
@@ -205,7 +210,12 @@ func (m *Manager) CreateAPIKey(ctx context.Context, userID int64, name string, e
 	secret := secretPrefix + secHex
 	hint := secret[len(secret)-4:]
 
-	rec, err := m.st.CreateAPIKey(ctx, userID, name, keyID, HashToken(secret), hint, expiresAt)
+	var rec *store.APIKey
+	if hasZone2 {
+		rec, err = m.st.CreateAPIKey(ctx, userID, name, keyID, HashToken(secret), hint, expiresAt)
+	} else {
+		rec, err = m.st.CreateFirstAPIKey(ctx, userID, name, keyID, HashToken(secret), hint, expiresAt)
+	}
 	if err != nil {
 		return nil, err
 	}

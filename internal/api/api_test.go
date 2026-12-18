@@ -190,23 +190,62 @@ func TestBootstrapTwoZoneOnboardingAndRBAC(t *testing.T) {
 		t.Fatalf("expected Zone 2 to reject Bearer token, got %d", r.Code)
 	}
 
-	// 3. Create API key in Zone 1 (and verify 3-key rigid limit).
-	var apiKey, apiSecret string
-	for i := 1; i <= 4; i++ {
+	// 3. Create 1st API key with Zone 1 only; subsequent keys & revokes require Zone 2 step-up.
+	kr1 := doJSON(t, srv, http.MethodPost, "/api/v1/account/keys", map[string]string{
+		"name": "k1",
+	}, map[string]string{"Authorization": "Bearer " + loginResp.Token})
+	if kr1.Code != http.StatusCreated {
+		t.Fatalf("create key 1 = %d: %s", kr1.Code, kr1.Body.String())
+	}
+	var k1Resp struct {
+		Key struct {
+			ID int64 `json:"id"`
+		} `json:"key"`
+		APIKey    string `json:"api_key"`
+		APISecret string `json:"api_secret"`
+	}
+	_ = json.Unmarshal(kr1.Body.Bytes(), &k1Resp)
+	apiKey, apiSecret := k1Resp.APIKey, k1Resp.APISecret
+
+	// Zone 1 alone cannot create a 2nd key or revoke the 1st key.
+	if r := doJSON(t, srv, http.MethodPost, "/api/v1/account/keys", map[string]string{
+		"name": "k2",
+	}, map[string]string{"Authorization": "Bearer " + loginResp.Token}); r.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 creating 2nd key with Zone 1 only, got %d: %s", r.Code, r.Body.String())
+	}
+	if r := doJSON(t, srv, http.MethodDelete, "/api/v1/account/keys/"+strconvI(k1Resp.Key.ID), nil, map[string]string{
+		"Authorization": "Bearer " + loginResp.Token,
+	}); r.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 revoking key with Zone 1 only, got %d: %s", r.Code, r.Body.String())
+	}
+
+	stepUpHeaders := map[string]string{
+		"Authorization": "Bearer " + loginResp.Token,
+		"X-API-Key":     apiKey,
+		"X-API-Secret":  apiSecret,
+	}
+	for i := 2; i <= 4; i++ {
 		kr := doJSON(t, srv, http.MethodPost, "/api/v1/account/keys", map[string]string{
 			"name": "k" + string(rune('0'+i)),
-		}, map[string]string{"Authorization": "Bearer " + loginResp.Token})
+		}, stepUpHeaders)
 		if i <= 3 {
 			if kr.Code != http.StatusCreated {
-				t.Fatalf("create key %d = %d: %s", i, kr.Code, kr.Body.String())
+				t.Fatalf("create key %d with Zone 2 step-up = %d: %s", i, kr.Code, kr.Body.String())
 			}
-			if i == 1 {
-				var kResp struct {
-					APIKey    string `json:"api_key"`
-					APISecret string `json:"api_secret"`
+			if i == 3 {
+				var k3Resp struct {
+					Key struct {
+						ID int64 `json:"id"`
+					} `json:"key"`
 				}
-				_ = json.Unmarshal(kr.Body.Bytes(), &kResp)
-				apiKey, apiSecret = kResp.APIKey, kResp.APISecret
+				_ = json.Unmarshal(kr.Body.Bytes(), &k3Resp)
+				// Revoke k3 with Zone 2 step-up, then recreate to keep 3 active keys.
+				if del := doJSON(t, srv, http.MethodDelete, "/api/v1/account/keys/"+strconvI(k3Resp.Key.ID), nil, stepUpHeaders); del.Code != http.StatusNoContent {
+					t.Fatalf("expected 204 revoking key with Zone 2 step-up, got %d: %s", del.Code, del.Body.String())
+				}
+				if rec3 := doJSON(t, srv, http.MethodPost, "/api/v1/account/keys", map[string]string{"name": "k3-re"}, stepUpHeaders); rec3.Code != http.StatusCreated {
+					t.Fatalf("recreate key 3 = %d: %s", rec3.Code, rec3.Body.String())
+				}
 			}
 		} else if kr.Code != http.StatusConflict {
 			t.Fatalf("expected 409 on 4th key, got %d", kr.Code)

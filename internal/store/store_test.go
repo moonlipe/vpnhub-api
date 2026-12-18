@@ -118,6 +118,41 @@ func TestAPIKeyLimitAndConcurrency(t *testing.T) {
 	if _, err := st.CreateAPIKey(ctx, u.ID, "replacement", "vhk_rep", "sec-hash-2", "5678", nil); err != nil {
 		t.Fatalf("CreateAPIKey after revoke failed: %v", err)
 	}
+
+	// CreateFirstAPIKey only allows creating the first active key concurrently.
+	u2, err := st.CreateUser(ctx, NewUser{
+		Username: "bob-first", DisplayName: "Bob", Email: "bob-first@example.com",
+		EmailVerified: true, PasswordHash: "hash",
+	})
+	if err != nil {
+		t.Fatalf("CreateUser u2: %v", err)
+	}
+	var wg2 sync.WaitGroup
+	var mu2 sync.Mutex
+	firstOK, zone2Req := 0, 0
+	for i := 0; i < 6; i++ {
+		wg2.Add(1)
+		go func(idx int) {
+			defer wg2.Done()
+			_, err := st.CreateFirstAPIKey(ctx, u2.ID,
+				fmt.Sprintf("first-%d", idx),
+				fmt.Sprintf("vhk_f%d", idx),
+				"sec-hash", "1234", nil)
+			mu2.Lock()
+			defer mu2.Unlock()
+			if err == nil {
+				firstOK++
+			} else if errors.Is(err, ErrZone2Required) {
+				zone2Req++
+			} else {
+				t.Errorf("unexpected error in CreateFirstAPIKey: %v", err)
+			}
+		}(i)
+	}
+	wg2.Wait()
+	if firstOK != 1 || zone2Req != 5 {
+		t.Fatalf("expected 1 created and 5 ErrZone2Required, got ok=%d zone2=%d", firstOK, zone2Req)
+	}
 }
 
 func TestPendingOnboardingAndRBAC(t *testing.T) {

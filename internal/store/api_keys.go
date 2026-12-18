@@ -54,6 +54,15 @@ func scanAPIKey(row interface{ Scan(...any) error }) (*APIKey, error) {
 
 // CreateAPIKey atomically enforces the rigid limit of 3 active keys per user and inserts the new key.
 func (s *Store) CreateAPIKey(ctx context.Context, userID int64, name, keyID, secretHash, secretHint string, expiresAt *time.Time) (*APIKey, error) {
+	return s.createAPIKey(ctx, userID, name, keyID, secretHash, secretHint, expiresAt, MaxActiveAPIKeys)
+}
+
+// CreateFirstAPIKey atomically ensures no active key exists yet before inserting the first key.
+func (s *Store) CreateFirstAPIKey(ctx context.Context, userID int64, name, keyID, secretHash, secretHint string, expiresAt *time.Time) (*APIKey, error) {
+	return s.createAPIKey(ctx, userID, name, keyID, secretHash, secretHint, expiresAt, 1)
+}
+
+func (s *Store) createAPIKey(ctx context.Context, userID int64, name, keyID, secretHash, secretHint string, expiresAt *time.Time, maxAllowed int) (*APIKey, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -71,6 +80,9 @@ func (s *Store) CreateAPIKey(ctx context.Context, userID int64, name, keyID, sec
 	}
 	if activeCount >= MaxActiveAPIKeys {
 		return nil, ErrKeyLimitReached
+	}
+	if activeCount >= maxAllowed {
+		return nil, ErrZone2Required
 	}
 
 	var exp any
