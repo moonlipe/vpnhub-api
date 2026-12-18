@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"github.com/moonlipe/vpnhub-api/internal/monitor"
 	"github.com/moonlipe/vpnhub-api/internal/podman"
 	"github.com/moonlipe/vpnhub-api/internal/store"
+	"github.com/moonlipe/vpnhub-api/internal/tunnels"
 )
 
 const (
@@ -184,6 +186,7 @@ func (s *Server) handleWhoami(ctx context.Context, h *OpAuthHeaders) (*whoamiOut
 }
 
 type portView struct {
+	Alias         string `json:"alias,omitempty"`
 	HostIP        string `json:"host_ip,omitempty"`
 	HostPort      int    `json:"host_port"`
 	ContainerPort int    `json:"container_port"`
@@ -255,8 +258,15 @@ func (s *Server) buildView(v store.VPN, perms store.Perms, c *podman.Container, 
 	}
 	if c != nil {
 		view.Image = c.Image
+		aliases := forwardAliases(v)
 		for _, p := range c.Ports {
-			view.Ports = append(view.Ports, portView{HostIP: p.HostIP, HostPort: p.HostPort, ContainerPort: p.ContainerPort, Protocol: p.Protocol})
+			view.Ports = append(view.Ports, portView{
+				Alias:         aliases[p.HostPort],
+				HostIP:        p.HostIP,
+				HostPort:      p.HostPort,
+				ContainerPort: p.ContainerPort,
+				Protocol:      p.Protocol,
+			})
 		}
 	} else {
 		view.Status, view.Reason = monitor.StatusMissing, "Container not found"
@@ -302,6 +312,23 @@ func (s *Server) buildView(v store.VPN, perms store.Perms, c *podman.Container, 
 	}
 	view.Bucket = monitor.Bucket(view.Status)
 	return view
+}
+
+func forwardAliases(v store.VPN) map[int]string {
+	if !v.Managed || v.Spec == "" {
+		return nil
+	}
+	var spec tunnels.Spec
+	if err := json.Unmarshal([]byte(v.Spec), &spec); err != nil {
+		return nil
+	}
+	out := make(map[int]string, len(spec.Forwards))
+	for _, f := range spec.Forwards {
+		if a := strings.TrimSpace(f.Alias); a != "" {
+			out[f.HostPort] = a
+		}
+	}
+	return out
 }
 
 type listVPNsOut struct {

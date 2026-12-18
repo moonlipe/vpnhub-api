@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/curve25519"
 )
@@ -25,6 +26,7 @@ const (
 )
 
 type Forward struct {
+	Alias      string `json:"alias,omitempty"`
 	HostPort   int    `json:"host_port"`
 	RemoteHost string `json:"remote_host"`
 	RemotePort int    `json:"remote_port"`
@@ -170,6 +172,7 @@ func (s *Spec) Normalize() {
 		s.Forwards = []Forward{}
 	}
 	for i := range s.Forwards {
+		s.Forwards[i].Alias = strings.TrimSpace(s.Forwards[i].Alias)
 		s.Forwards[i].RemoteHost = strings.TrimSpace(s.Forwards[i].RemoteHost)
 	}
 	if f := s.Forti; f != nil {
@@ -217,6 +220,9 @@ func (s *Spec) Validate(sec Secrets) error {
 	}
 	seen := map[int]bool{}
 	for _, f := range s.Forwards {
+		if utf8.RuneCountInString(f.Alias) > 64 {
+			return fmt.Errorf("port-forward: apelido deve ter no máximo 64 caracteres")
+		}
 		if f.HostPort < 1 || f.HostPort > 65535 || f.RemotePort < 1 || f.RemotePort > 65535 {
 			return fmt.Errorf("port-forward: portas devem ficar entre 1 e 65535")
 		}

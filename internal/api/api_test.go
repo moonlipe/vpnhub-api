@@ -457,3 +457,39 @@ func TestBatchImportAcceptsVpnhubTunnelsV1Schema(t *testing.T) {
 		t.Fatalf("expected 1 skipped result, got %+v", out.Results)
 	}
 }
+
+func TestBuildViewAttachesForwardAliases(t *testing.T) {
+	srv, st, _, _ := newTestServer(t, nil)
+	ctx := context.Background()
+	rawSpec, _ := json.Marshal(tunnels.Spec{
+		Type: tunnels.TypeForti,
+		Forwards: []tunnels.Forward{
+			{Alias: "SQL Server", HostPort: 4024, RemoteHost: "10.0.0.10", RemotePort: 1433},
+			{HostPort: 4025, RemoteHost: "10.0.0.11", RemotePort: 3389},
+		},
+		Forti: &tunnels.Forti{Gateway: "vpn.example.com:443", Username: "alice", Auth: "saml"},
+	})
+	id, err := st.SaveManagedVPN(ctx, "forti-alias", "forti", "Forti Alias", "", string(rawSpec))
+	if err != nil {
+		t.Fatalf("SaveManagedVPN: %v", err)
+	}
+	v, err := st.VPNByID(ctx, id)
+	if err != nil {
+		t.Fatalf("VPNByID: %v", err)
+	}
+	c := &podman.Container{
+		Names: []string{"/forti-alias"},
+		State: "running",
+		Ports: []podman.Port{
+			{HostPort: 4024, ContainerPort: 4024, Protocol: "tcp"},
+			{HostPort: 4025, ContainerPort: 4025, Protocol: "tcp"},
+		},
+	}
+	view := srv.buildView(*v, store.Perms{}, c, monitor.State{}, false)
+	if len(view.Ports) != 2 {
+		t.Fatalf("expected 2 ports, got %+v", view.Ports)
+	}
+	if view.Ports[0].Alias != "SQL Server" || view.Ports[1].Alias != "" {
+		t.Fatalf("unexpected port aliases: %+v", view.Ports)
+	}
+}
